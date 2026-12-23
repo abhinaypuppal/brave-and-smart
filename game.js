@@ -10,16 +10,35 @@ const dialogBody = byId("dialog-body");
 const joystick = byId("joystick");
 const fireButton = byId("fire-button");
 const prompt = byId("interact-prompt");
+const startShield = byId("start-shield");
+const shieldSeconds = byId("start-shield-seconds");
+const music = byId("adventure-music");
 const keys = new Set();
 const stick = { x: 0, y: 0, pointer: null };
+const START_SHIELD_SECONDS = 5;
+const MATH_TIME_SECONDS = 10;
+const MATH_CUE_SECONDS = .75;
+const mathCueSlots = { chest: 0, wrong: 1, tick: 2, timeout: 3, reward: 4 };
+const gameNotes = {
+  start: [392, 523, 659],
+  collect: [622, 831, 1047],
+  reward: [523, 659, 784, 1047],
+  fire: [410, 290],
+  dash: [198, 298],
+  hit: [196, 131],
+  banish: [495, 659],
+  clear: [523, 659, 784, 1047, 1318],
+};
 
 let state = null;
 let dialogKind = "";
 let dialogTrigger = null;
-let mathChest = null;
+let mathAttempt = null;
 let firingPointer = null;
 let audioContext;
-let soundEnabled = readSetting("brave-smart-sound") === "on";
+let effectsGain;
+let mathCuesBuffer;
+let soundEnabled = readSetting("brave-smart-sound") !== "off";
 let progress = Number(readSetting("brave-smart-progress")) || 0;
 progress = Math.min(levels.length, Math.max(0, Math.floor(progress)));
 
@@ -31,22 +50,42 @@ function saveSetting(key, value) {
   try { localStorage.setItem(key, String(value)); } catch { /* The current session still works. */ }
 }
 
+function syncMusic() {
+  if (!soundEnabled || !state || document.hidden || ["pause", "help", "leave"].includes(dialogKind)) {
+    music.pause();
+    return;
+  }
+  music.volume = dialog.open ? .38 : .85;
+  if (music.paused) music.play().catch(() => {});
+}
+
 function playSound(name) {
-  if (!soundEnabled) return;
+  if (!soundEnabled || document.hidden) return;
   const Audio = window.AudioContext || window.webkitAudioContext;
   if (!Audio) return;
-  audioContext ||= new Audio();
+  if (!audioContext) {
+    audioContext = new Audio();
+    effectsGain = audioContext.createGain();
+    effectsGain.connect(audioContext.destination);
+    if (location.protocol !== "file:") {
+      fetch("assets/math-cues.wav")
+        .then((response) => response.ok ? response.arrayBuffer() : null)
+        .then((bytes) => bytes && audioContext.decodeAudioData(bytes))
+        .then((buffer) => { mathCuesBuffer = buffer; })
+        .catch(() => {});
+    }
+  }
   if (audioContext.state === "suspended") audioContext.resume().catch(() => {});
-  const notes = {
-    start: [392, 523, 659],
-    collect: [622, 831, 1047],
-    reward: [523, 659, 784, 1047],
-    fire: [410, 290],
-    dash: [198, 298],
-    hit: [196, 131],
-    banish: [495, 659],
-    clear: [523, 659, 784, 1047, 1318],
-  }[name];
+  const slot = mathCueSlots[name];
+  if (mathCuesBuffer && slot !== undefined) {
+    const source = audioContext.createBufferSource();
+    source.buffer = mathCuesBuffer;
+    source.connect(effectsGain);
+    source.start(0, slot * MATH_CUE_SECONDS, MATH_CUE_SECONDS);
+    return;
+  }
+  const notes = gameNotes[name];
+  if (!notes) return;
   const now = audioContext.currentTime;
   for (const [index, frequency] of notes.entries()) {
     const oscillator = audioContext.createOscillator();
@@ -58,7 +97,7 @@ function playSound(name) {
     gain.gain.exponentialRampToValueAtTime(name === "fire" ? .023 : .052, start + .012);
     gain.gain.exponentialRampToValueAtTime(.001, start + .12);
     oscillator.connect(gain);
-    gain.connect(audioContext.destination);
+    gain.connect(effectsGain);
     oscillator.start(start);
     oscillator.stop(start + .13);
   }
@@ -122,11 +161,11 @@ function makeState(index) {
   }
   return {
     index, level, solid, hazards, hazardsByTile, terrain: makeTerrain(level, solid),
-    time: 0,
+    time: 0, startShieldRemaining: START_SHIELD_SECONDS,
     hero: { ...point(...level.start), radius: 6, hp: 3, dx: 1, dy: 0, safe: 0, dashTime: 0, dashCooldown: 0, shotCooldown: 0, bob: 0 },
     exit: point(...level.exit),
     runes: level.runes.map(([x, y]) => ({ ...point(x, y), collected: false })),
-    chests: level.chests.map(([x, y, reward]) => ({ ...point(x, y), reward, open: false, question: makeQuestion(level.math) })),
+    chests: level.chests.map(([x, y, reward]) => ({ ...point(x, y), reward, open: false, lastEquation: "" })),
     enemies: level.monsters.map(([x, y, type], index) => ({
       ...point(x, y), home: point(x, y), type, ...monsterTypes[type], offset: index * 2, waypoint: null,
     })),
@@ -141,14 +180,17 @@ function startLevel(index) {
   dismissDialog(false);
   resetInput();
   state = makeState(index);
+  lastFrame = performance.now();
   menu.hidden = true;
   game.hidden = false;
   byId("current-stage").textContent = `Level ${String(index + 1).padStart(2, "0")} / ${String(levels.length).padStart(2, "0")}`;
   byId("current-level").textContent = state.level.name;
   resizeWorld();
   refreshHud();
+  refreshStartShield();
   refreshPrompt();
   toast(index === 0 ? "Find runestones. Solve a chest riddle to arm up." : "Watch for spikes and use Dash to slip past monsters.", 3.5);
+  syncMusic();
   playSound("start");
   canvas.focus({ preventScroll: true });
 }
@@ -157,6 +199,7 @@ function showMenu() {
   dismissDialog(false);
   resetInput();
   state = null;
+  syncMusic();
   game.hidden = true;
   menu.hidden = false;
   renderMenu();
@@ -188,6 +231,12 @@ function refreshHud() {
   fireButton.disabled = !blaster;
 }
 
+function refreshStartShield() {
+  const remaining = Math.ceil(state.startShieldRemaining);
+  startShield.hidden = remaining <= 0;
+  if (remaining > 0 && shieldSeconds.textContent !== `${remaining}s`) shieldSeconds.textContent = `${remaining}s`;
+}
+
 function toast(message, duration = 2.2) {
   byId("toast").hidden = false;
   byId("toast").textContent = message;
@@ -207,6 +256,7 @@ function showDialog(kind, html) {
   dialogBody.innerHTML = html;
   if (!dialog.open) dialog.showModal();
   (dialogBody.querySelector("[autofocus]") || dialogBody.querySelector("button"))?.focus();
+  syncMusic();
 }
 
 function dismissDialog(restoreFocus = true) {
@@ -214,7 +264,9 @@ function dismissDialog(restoreFocus = true) {
   const resumePlay = state && ["math", "pause", "leave"].includes(dialogKind);
   dialog.close();
   dialogKind = "";
-  mathChest = null;
+  mathAttempt = null;
+  lastFrame = performance.now();
+  syncMusic();
   if (restoreFocus) {
     const fallback = state ? canvas : byId("start-button");
     const target = !resumePlay && dialogTrigger?.getClientRects().length ? dialogTrigger : fallback;
@@ -226,14 +278,14 @@ function dismissDialog(restoreFocus = true) {
 function openHelp() {
   showDialog("help", `
     <h2 id="dialog-title">How to play</h2>
-    <p>Collect all three runestones in each level, then reach the portal.</p>
+    <p>Collect all three runestones, then reach the portal. Your starting shield protects you for the first ${START_SHIELD_SECONDS} seconds of each level.</p>
     <dl class="help-list">
       <div><dt>Move</dt><dd>WASD, arrow keys, or the on-screen joystick</dd></div>
       <div><dt>Dash</dt><dd>Shift or Dash to slip past danger</dd></div>
       <div><dt>Open a chest</dt><dd>Press E or tap the prompt nearby</dd></div>
       <div><dt>Fire</dt><dd>Hold Space or Fire with the Rune Blaster</dd></div>
     </dl>
-    <p>Solve a chest’s math riddle to unlock gear. You can also dodge the monsters and clear every level without answering.</p>
+    <p>Answer a chest’s math riddle within ${MATH_TIME_SECONDS} seconds to unlock gear. You can also dodge the monsters and clear every level without answering.</p>
     <div class="dialog-actions"><button class="primary" data-action="resume" autofocus>Got it</button></div>
   `);
 }
@@ -269,7 +321,11 @@ function confirmLeave() {
 function interact() {
   if (!state || dialog.open || state.ended || !state.nearby) return;
   const chest = state.nearby;
-  mathChest = chest;
+  let question;
+  do {
+    question = makeQuestion(state.level.math);
+  } while (question.text === chest.lastEquation);
+  chest.lastEquation = question.text;
   const reward = rewards[chest.reward];
   showDialog("math", `
     <p class="eyebrow">Math chest</p>
@@ -278,25 +334,73 @@ function interact() {
       <h2 id="dialog-title">${reward.name}</h2>
     </div>
     <p>${reward.description}</p>
-    <div class="equation" aria-label="Solve ${chest.question.text}">${chest.question.text}</div>
-    <div class="answers">${chest.question.answers.map((number, index) =>
+    <div class="math-clock" id="math-clock">
+      <div class="math-clock-caption">
+        <span id="math-clock-label">Time left</span>
+        <span id="math-seconds" role="timer" aria-labelledby="math-clock-label">${MATH_TIME_SECONDS}s</span>
+      </div>
+      <progress id="math-time-bar" aria-hidden="true" max="${MATH_TIME_SECONDS}" value="${MATH_TIME_SECONDS}"></progress>
+    </div>
+    <div class="equation" aria-label="Solve ${question.text}">${question.text}</div>
+    <div class="answers">${question.answers.map((number, index) =>
       `<button class="answer" data-answer="${number}" aria-keyshortcuts="${index + 1}">${number}</button>`
     ).join("")}</div>
     <p class="feedback" id="math-feedback" role="status"></p>
     <div class="dialog-actions"><button class="secondary" data-action="resume">Skip for now</button></div>
   `);
   drawIcon(dialogBody.querySelector("canvas"), chest.reward);
+  mathAttempt = {
+    chest, question,
+    deadline: performance.now() + MATH_TIME_SECONDS * 1000,
+    clock: byId("math-clock"),
+    count: byId("math-seconds"),
+    bar: byId("math-time-bar"),
+    lastSecond: MATH_TIME_SECONDS,
+  };
+  playSound("chest");
+}
+
+function updateMathClock(now) {
+  if (!mathAttempt) return;
+  const { deadline, clock, count, bar } = mathAttempt;
+  const remaining = Math.max(0, (deadline - now) / 1000);
+  const second = Math.ceil(remaining);
+  bar.value = remaining;
+  if (second !== mathAttempt.lastSecond) {
+    mathAttempt.lastSecond = second;
+    count.textContent = `${second}s`;
+    clock.classList.toggle("urgent", second <= 3);
+    if (second > 0 && second <= 3) playSound("tick");
+  }
+  if (remaining === 0) finishMathAttempt(false);
+}
+
+function finishMathAttempt(correct) {
+  const { question, clock } = mathAttempt;
+  mathAttempt = null;
+  clock.classList.toggle("urgent", !correct);
+  byId("math-clock-label").textContent = correct ? "Solved with time left" : "Time’s up";
+  for (const answer of dialogBody.querySelectorAll(".answer")) answer.disabled = true;
+  byId("math-feedback").textContent = correct ? `Correct! ${question.explanation}`
+    : `${question.explanation} Reopen the chest for a new question.`;
+  const continueButton = dialogBody.querySelector("[data-action='resume']");
+  continueButton.className = "primary";
+  continueButton.textContent = "Continue adventure";
+  continueButton.focus();
+  playSound(correct ? "reward" : "timeout");
 }
 
 function answerQuestion(button) {
-  if (!mathChest || mathChest.open || button.disabled) return;
-  const chest = mathChest;
-  const feedback = byId("math-feedback");
-  if (Number(button.dataset.answer) !== chest.question.correct) {
+  if (!mathAttempt || !button || button.disabled) return;
+  updateMathClock(performance.now());
+  if (!mathAttempt) return;
+  const { chest, question } = mathAttempt;
+  if (Number(button.dataset.answer) !== question.correct) {
     button.classList.add("wrong");
     button.disabled = true;
-    feedback.textContent = `Try again. ${chest.question.hint}`;
+    byId("math-feedback").textContent = `Try again. ${question.hint}`;
     dialogBody.querySelector(".answer:enabled")?.focus();
+    playSound("wrong");
     return;
   }
   chest.open = true;
@@ -304,16 +408,10 @@ function answerQuestion(button) {
   if (chest.reward === "blaster") state.blaster = true;
   else state.ward = 2;
   button.classList.add("correct");
-  for (const answer of dialogBody.querySelectorAll(".answer")) answer.disabled = true;
-  feedback.textContent = `Correct! ${chest.question.explanation}`;
-  const continueButton = dialogBody.querySelector("[data-action='resume']");
-  continueButton.className = "primary";
-  continueButton.textContent = "Continue adventure";
-  continueButton.focus();
+  finishMathAttempt(true);
   refreshHud();
   refreshPrompt();
   toast(`${rewards[chest.reward].name} equipped!`);
-  playSound("reward");
 }
 
 function finish(success) {
@@ -435,7 +533,7 @@ function burst(x, y, color, amount = 10) {
 
 function hurt() {
   const hero = state.hero;
-  if (hero.safe > 0 || hero.dashTime > 0) return false;
+  if (state.startShieldRemaining > 0 || hero.safe > 0 || hero.dashTime > 0) return false;
   hero.safe = 1.15;
   if (state.ward > 0) {
     state.ward--;
@@ -524,9 +622,13 @@ function refreshPrompt() {
   if (nearby) byId("interact-label").textContent = `Open ${rewards[nearby.reward].name} chest`;
 }
 
-function advance(dt) {
+function advance(dt, elapsed = dt) {
   const { hero, exit, runes } = state;
   state.time += dt;
+  if (state.startShieldRemaining > 0) {
+    state.startShieldRemaining = Math.max(0, state.startShieldRemaining - elapsed);
+    refreshStartShield();
+  }
   hero.dashTime = Math.max(0, hero.dashTime - dt);
   hero.dashCooldown = Math.max(0, hero.dashCooldown - dt);
   hero.safe = Math.max(0, hero.safe - dt);
@@ -584,10 +686,11 @@ function advance(dt) {
 
 let lastFrame = performance.now();
 function frame(now) {
-  const dt = Math.min(.033, Math.max(0, (now - lastFrame) / 1000));
+  const elapsed = Math.max(0, (now - lastFrame) / 1000);
   lastFrame = now;
+  updateMathClock(now);
   if (state && !dialog.open && !state.ended && !document.hidden) {
-    advance(dt);
+    advance(Math.min(.033, elapsed), elapsed);
     drawWorld(ctx, state);
   }
   requestAnimationFrame(frame);
@@ -670,7 +773,10 @@ document.addEventListener("keydown", (event) => {
 document.addEventListener("keyup", (event) => keys.delete(event.key.toLowerCase()));
 window.addEventListener("blur", resetInput);
 document.addEventListener("visibilitychange", () => {
+  lastFrame = performance.now();
   if (document.hidden) resetInput();
+  else updateMathClock(performance.now());
+  syncMusic();
 });
 window.addEventListener("resize", resizeWorld);
 
@@ -678,6 +784,8 @@ byId("sound-button").addEventListener("click", () => {
   soundEnabled = !soundEnabled;
   saveSetting("brave-smart-sound", soundEnabled ? "on" : "off");
   updateSoundButton();
+  if (effectsGain) effectsGain.gain.value = soundEnabled ? 1 : 0;
+  syncMusic();
   if (soundEnabled) playSound("start");
 });
 byId("help-button").addEventListener("click", openHelp);

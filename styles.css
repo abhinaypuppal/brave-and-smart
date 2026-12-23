@@ -149,8 +149,15 @@ kbd, .action-key {
   padding: 10px 17px; min-height: 49px; background: #172620; border-bottom: 1px solid #385344;
   font: 650 12px/1.25 var(--mono);
 }
-.health { display: flex; align-items: center; gap: 4px; }
+.hud-vitals, .health { display: flex; align-items: center; gap: 4px; }
+.hud-vitals { gap: 8px; }
 .health canvas { width: 24px; height: 24px; }
+.start-shield {
+  display: inline-flex; align-items: center; gap: 3px; padding: 3px 5px;
+  border: 1px solid #527764; border-radius: 5px; background: #253c31;
+  color: #beefd6; white-space: nowrap; font-variant-numeric: tabular-nums;
+}
+.start-shield canvas { width: 14px; height: 14px; }
 .rune-count, .gear-status { display: flex; align-items: center; gap: 7px; white-space: nowrap; }
 .rune-count .little-rune { color: var(--gold); }
 .hud-detail, .gear-status { color: #9eafa6; }
@@ -220,6 +227,19 @@ dialog::backdrop { background: #070e0bbb; backdrop-filter: blur(3px); }
 .help-list dd { color: #b5c8bb; margin: 0; text-align: right; }
 .dialog-reward { display: flex; align-items: center; gap: 10px; }
 .dialog-reward canvas { width: 39px; height: 39px; }
+.math-clock { --clock-fill: #9beaaf; color: var(--clock-fill); }
+.math-clock.urgent { --clock-fill: #f2ae85; }
+.math-clock-caption {
+  display: flex; justify-content: space-between; gap: 8px; margin-bottom: 6px;
+  font: 750 11px/1.2 var(--mono); letter-spacing: .07em; text-transform: uppercase;
+}
+.math-clock progress {
+  display: block; width: 100%; height: 5px; appearance: none; border: 0; border-radius: 3px;
+  background: #35483d; accent-color: var(--clock-fill); overflow: hidden;
+}
+.math-clock progress::-webkit-progress-bar { background: #35483d; }
+.math-clock progress::-webkit-progress-value { background: var(--clock-fill); border-radius: 3px; }
+.math-clock progress::-moz-progress-bar { background: var(--clock-fill); border-radius: 3px; }
 .equation {
   margin: 13px 0; border: 1px solid #405d4d; border-radius: 8px; padding: 12px 8px;
   background: #101d17; text-align: center; color: #f8de9b; font: 800 clamp(23px, 7vw, 31px)/1.2 var(--mono);
@@ -270,9 +290,13 @@ dialog::backdrop { background: #070e0bbb; backdrop-filter: blur(3px); }
   .key-guide .guide-label { display: none; }
   .playfield { height: clamp(280px, 49svh, 420px); }
   .hud { padding-inline: 8px; font-size: 11px; }
+  .hud-vitals { gap: 5px; }
   .health { gap: 1px; }
   .health canvas { width: 20px; height: 20px; }
   .hud-detail { display: none; }
+  .gear-status { min-width: 0; }
+  .gear-status canvas { flex: none; }
+  .gear-status span { overflow: hidden; text-overflow: ellipsis; }
   .game-controls { gap: 7px; padding: 7px 8px; }
   .game-objective { font-size: 11px; }
   .action-buttons { gap: 4px; }

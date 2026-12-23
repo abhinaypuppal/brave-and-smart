@@ -264,7 +264,18 @@ function drawWorld(ctx, state) {
     }
     ctx.restore();
   }
-  if (state.ward > 0) {
+  if (state.startShieldRemaining > 0) {
+    ctx.globalAlpha = .7 + Math.sin(time * 6) * .15;
+    ctx.fillStyle = "#b6f4d6";
+    ctx.fillRect(x - 9, y - 21, 18, 2);
+    ctx.fillRect(x - 9, y + 10, 18, 2);
+    for (const side of [-1, 1]) {
+      ctx.fillRect(x + side * 12 - 1, y - 19, 2, 3);
+      ctx.fillRect(x + side * 15 - 1, y - 16, 2, 22);
+      ctx.fillRect(x + side * 12 - 1, y + 6, 2, 4);
+    }
+    ctx.globalAlpha = 1;
+  } else if (state.ward > 0) {
     ctx.strokeStyle = "#e8c67180";
     ctx.strokeRect(x - 13.5, y - 18.5, 27, 28);
   }

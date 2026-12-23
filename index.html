@@ -6,10 +6,10 @@
   <meta name="theme-color" content="#0c1513">
   <title>Brave &amp; Smart — The Math Adventure</title>
   <link rel="icon" type="image/png" href="assets/crest.png">
-  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="styles.css?v=2">
   <script src="levels.js" defer></script>
-  <script src="art.js" defer></script>
-  <script src="game.js" defer></script>
+  <script src="art.js?v=2" defer></script>
+  <script src="game.js?v=2" defer></script>
 </head>
 <body>
   <div class="shell">
@@ -19,9 +19,9 @@
         <span>Brave <b>&amp;</b> Smart</span>
       </button>
       <nav class="top-actions" aria-label="Game settings">
-        <button class="utility sound-button" id="sound-button" type="button" aria-label="Sound" aria-pressed="false" title="Turn sound on">
-          <canvas width="16" height="16" data-icon="muted" aria-hidden="true"></canvas>
-          <span>Sound off</span>
+        <button class="utility sound-button" id="sound-button" type="button" aria-label="Sound" aria-pressed="true" title="Turn sound off">
+          <canvas width="16" height="16" data-icon="sound" aria-hidden="true"></canvas>
+          <span>Sound on</span>
         </button>
         <button class="utility" id="help-button" type="button" aria-label="How to play">
           <span class="help-icon" aria-hidden="true">?</span><span>How to play</span>
@@ -93,7 +93,12 @@
         </div>
         <div class="game-frame">
           <div class="hud">
-            <div class="health" id="health" aria-label="3 of 3 health"></div>
+            <div class="hud-vitals">
+              <div class="health" id="health" aria-label="3 of 3 health"></div>
+              <div class="start-shield" id="start-shield" title="Starting shield" role="timer" aria-label="Starting shield" hidden>
+                <canvas width="16" height="16" data-icon="ward" aria-hidden="true"></canvas><span id="start-shield-seconds"></span>
+              </div>
+            </div>
             <div class="rune-count"><span class="little-rune" aria-hidden="true"></span><strong id="rune-total">0 / 3</strong><span class="hud-detail">runestones</span></div>
             <div class="gear-status" id="gear-status"><canvas width="16" height="16" data-icon="blaster" aria-hidden="true"></canvas><span>No gear</span></div>
           </div>
@@ -121,5 +126,6 @@
   <dialog id="dialog" aria-labelledby="dialog-title">
     <div class="dialog-body" id="dialog-body"></div>
   </dialog>
+  <audio id="adventure-music" src="assets/woodland-theme.m4a" preload="none" loop></audio>
 </body>
 </html>
